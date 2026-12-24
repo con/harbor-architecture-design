@@ -1,0 +1,169 @@
+= HARBOR architecture: an overarching review
+ifndef::root[:root: ../]
+:toc: left
+:toclevels: 2
+
+Reviewed on 2026-12-24 against `main` at `ed90bc4`. Paths are relative to the repository root.
+
+[abstract]
+== Abstract
+
+This note reviews the HARBOR architecture as a whole: what it is, how far each part has come, what holds it together, and what it most needs next. It is written for someone who has not read the repository and for the team deciding where to spend the weeks before the month-three milestones. Its argument is that the design is honest and well organized; that it is far more developed below the level of a single site than above it; and that the parts which make a federation of the sites, namely search, federation, execution, control of what leaves a site, and the record behind a result, are the least settled while February's milestones depend on them. It draws on a companion note, xref:{root}contrib/standards-provenance-fda-review.adoc[the review of standards, provenance and FDA tooling], for the detail on provenance. It was prepared for Yaroslav Halchenko with an AI assistant (Claude Code) and checked in two rounds by three independent AI review passes against the repository; no person has yet reviewed every statement. It proposes and rules nothing.
+
+== What HARBOR is
+
+HARBOR is a federated registry for medical imaging, in radiology and pathology. Each participating institution runs a _Trusted Domain_: a ChRIS, the platform that runs containerized applications on medical images, with what it stands on, under that institution's control. One Trusted Domain is the _Hub_, which registers the others and coordinates requests. The rest are _Spokes_, which hold data. A researcher signs in at the Hub, asks which studies across the Spokes match some criteria, and sends an application to run where those studies are. The data do not move. What comes back is what each Spoke permits: counts, results, a view of an image, and a record of what was done (`architecture/README.adoc`, "The design in one paragraph").
+
+The design builds on software that exists. ChRIS and its backend CUBE schedule applications and keep each analysis as a tree of runs. Orthanc receives and serves DICOM, and two further services, pfdcm and oxidicom, connect ChRIS to a PACS and receive DICOM into it (`decisions/0006-chris-profiles.adoc`). Among the tools the design adds are `stratus`, which builds a site from a script; porter, the one service through which people sign in to a site; and berths, a container for each signed-in person (`docs/glossary.adoc`).
+
+== One request, followed end to end
+
+Following a single request shows what exists today at each step.
+
+. *A site is stood up.* This is real. From a script of four lines `stratus` built a virtual machine on Oracle Cloud with a working ChRIS on it, and an OpenShift cluster was built there in 51 minutes; ChRIS has not been reported as run on a cluster (`architecture/deployment/README.adoc`, "Results").
+. *Studies arrive.* The route is ruled: Orthanc receives them and forwards them through oxidicom into ChRIS, and studies from outside come only over HTTPS through porter (decision 0010). Neither the `complete` profile that carries these services nor the route through porter is built (`architecture/deployment/status.adoc`).
+. *A person signs in.* A site's own accounts live in ChRIS and an operator creates them (decision 0007). How a person is recognized at another site is proposed, and who issues that identity is open (decision 0003).
+. *The person searches across Spokes.* The requirements are stated: tell a Spoke that found nothing from one that did not answer, and withhold small counts. There is no protocol yet.
+. *The request travels and an application runs.* A Spoke is to register at the Hub. The interface of an application is sketched. The messages, the scheduling, the site's policy and the failure cases are questions.
+. *A result and its record come back.* What may leave a site is "answered so far by intent and not by mechanism" (`architecture/security/narrative.md`, spine). Inside one site ChRIS already records each run: its inputs, application and version, parameters, owner and times. Making that record durable, and joining it across sites, is proposed in a narrative and not designed.
+. *The person looks at an image.* A narrative proposes that each study gets a reduced viewing copy at ingestion, served from the Spoke, because "viewing is a release of data". Making an image coarser is not de-identifying it, so those steps come first, and marks drawn on a copy stay at the Spoke and land on the original.
+
+== The principles, and how the design is written down
+
+Ten tenets state the principles (`TENETS.adoc`): data stay where they live; open standards and open source first; core processing as applications; services behind one documented API used alike by interfaces, the command line and agents; privacy enforced by construction; evidence over claims; work that is versioned and traceable; one standard package stood up by automation; no infrastructure for researchers and developers to manage; and a public-benefit company with a credit economy and at least 20 percent of data free. The tenets are a draft. Their adoption and their precedence are the open decision 0001.
+
+The repository keeps four kinds of statement apart, which is its first strength: the tenets; eleven chapters, of which nine have a chapter file and two, provenance and visualization, have only a narrative, the argument and outline a chapter is written against; twenty-three decision records, twenty decided and three open (the tenets, the release of model weights, and who issues a federation identity); and two MVP records. Every chapter is marked a planning draft, and the overview says of each part whether it is designed, ruled, built or demonstrated.
+
+== Where each part stands
+
+In four groups: deployment is built in part; a site's sign-in runs on a virtual machine and not yet on a cluster, and the separation of the two sign-ins, the single public entry and the reception of DICOM are ruled and not yet in force; provenance and visualization are proposals; the rest are questions.
+
+[cols="2,5,4",options="header"]
+|===
+| Part | What is settled | Standing
+
+| Deployment
+| Two layers: a substrate that knows the place and builds a _foundation_, and a ChRIS layer that installs the same ChRIS on any foundation. One tool, `stratus`, drives both and needs no earlier ChRIS (decisions 0004, 0019). Named profiles, three sizes of cluster, a file store that outlives its cluster.
+| A full chapter with results from one Oracle Cloud tenancy. Cluster sizes, late-joining workers and the file store are merged and tested against a stand-in, except one size of worker; none has run on a real cloud. Driving every step from an `ansible` playbook is required and not yet shown.
+
+| Identity
+| A site's own accounts live in ChRIS; no separate identity provider is in the standard package (decision 0007).
+| Federation identity is proposed as one identifier with a signed statement behind it. Who issues it is open (decision 0003).
+
+| Security
+| Two authorities kept apart: a person's account for data and analyses, and the credential of the place for infrastructure (decision 0023). One public entry to a site (decision 0022). Every policy seen and set at the ChRIS level, wherever it is enforced (decision 0016).
+| All three are rulings and not yet how the software behaves, though the operator's separate entry, `tug`, is merged and tested. Control of what leaves a site has no mechanism.
+
+| Data
+| How DICOM is received (decisions 0006, 0010).
+| Storage formats, identifiers, recognizing a study held at several sites, and caching are questions.
+
+| Search and cohorts
+| The requirements above.
+| Questions. No decision record.
+
+| Federation
+| That a Spoke registers at the Hub.
+| Questions. No decision record.
+
+| Execution
+| The interface of an application, from tenet 3: files in, files out, declared services.
+| Questions.
+
+| Provenance
+| Proposed: each ChRIS run written as a `datalad` run record, content named by hash, and a join at the Hub between a request and the runs it caused.
+| Narrative only.
+
+| Visualization
+| Proposed: a viewing copy made at ingestion and served from the Spoke.
+| Narrative only.
+
+| Developer environment
+| That berths are to run on a cluster, and under which user ID (decisions 0008, 0009).
+| Questions. Berths on a cluster are not built.
+
+| Marketplace
+| What a listing must identify.
+| Questions. No decision record.
+|===
+
+The overview draws the conclusion itself: "The part that stands a site up is designed, partly built and partly demonstrated. The parts that make a federation of the sites, which are search, federation and execution, state their questions and at most sketch an interface" (`architecture/README.adoc`, "What the overview shows").
+
+== What the design does well
+
+*It tells the truth about itself.* The deployment chapter lists its own limits: one cloud driver, one tenancy, one operator, results "recorded by the tool's author in the tool's own design document" and repeated by no one else (`architecture/deployment/README.adoc`, "Limits"). The security narrative says which rulings the software does not yet obey. This lets a reader, a partner or a regulator calibrate.
+
+*It composes existing tools.* ChRIS, Orthanc, `terraform`, `helm` and `ansible` are kept, and `datalad` is proposed for the record, which the narrative says the design "does not invent" for itself.
+
+*The site is a clean unit.* One package for Hub and Spokes, a foundation separate from the ChRIS on it, and the Trusted Domain as what an operator sees and acts on (decisions 0004, 0014) make a site something that can be stood up, compared and removed.
+
+*The two security questions are kept apart.* Who may act and what may leave are different problems, and the design rules that a ChRIS sign-in must not become a cloud credential (decision 0023).
+
+*Contested choices are staged.* Notes go to `contrib/`, and a contested choice goes to `decisions/` before it changes `architecture/`; only the first version of a chapter is written there directly (`docs/hygiene.adoc`).
+
+== Where the weight is
+
+Sixteen of the twenty rulings are listed by the overview against deployment (0004 to 0006 and 0011 to 0023); five of those also bear on identity or security. The other four concern a site's accounts, berths and the reception of DICOM. Search, federation and marketplace have no decision record. One architect rules by design, on evidence others supply, and the twenty rulings date from five days, 9 to 13 December 2026, so few have yet met practice.
+
+Ownership is thinner still. All nine chapter files list the technical lead as unassigned. Deployment and the developer environment name Boston Children's Hospital as lead institution, data and search name the University of Utah, and identity, security, federation, execution and marketplace name none. The project plan and the risk assessment are unfilled, and the component release schedule is unwritten (`management/`).
+
+This order of work is reasonable, since nothing can federate until a site exists. The calendar makes it a risk. Month three is February 2027 (`management/schedule/README.adoc`):
+
+* M11 asks for the architecture book and also the plan, the risk assessment and the release schedule.
+* M12 asks for a job submitted at the Hub completing at a Spoke. The schedule points it at deployment. A Hub and a Spoke on Oracle Cloud were ruled for it, with no decision record here yet (`mvps/0001-public-td/mechanics.adoc`). The chapters that would carry the request, federation and execution, are questions.
+* M14 asks for a search prototype, a comparison of technologies and a versioned distributed-query protocol.
+* M15 asks for evidence that a workload ran at the Mass Open Cloud. The deployment chapter lists that milestone in its header and reports one cloud driver, for Oracle Cloud, and no run elsewhere.
+* M16 asks for diagrams of the developer environments, from a chapter that is questions.
+
+MVP 0001 comes earlier. It asks whether researchers who could download public data prefer to compute on the platform. It runs on the Hub alone, so it tests nothing federated. Its first version has been asked for by mid January 2027, which its own plan calls conditional, with no engineer named and no collection chosen (`mvps/0001-public-td/README.adoc`).
+
+== Tensions inside the present documents
+
+*An application can act as the person who started it.* The ChRIS server gives each analysis the token of the person who started it, and that token does not expire (`decisions/0022-public-address.adoc`, "Parked"). Until the operator's separate entry, `tug`, is in use and the old switch is removed, a person signed in to a ChRIS can also reach the cloud account on a key filed for them (`architecture/security/narrative.md`). The documents state both plainly. The second is ruled to end; the first is set aside. For a platform that runs other people's code on hospital data, this is, in this review's judgment, the tension that matters most.
+
+*By default an application runs without network calls, and nothing prevents it from making them.* Tenet 3 states the default. The engineering analysis of MVP 0002 notes that "ChRIS does not block an application's network", and no egress control for applications is designed.
+
+*The tenets are relied on and not adopted.* Three of the five commitments the overview says hold the chapters together are proposed tenets. Decision 0001 records objections to the earlier draft and no ruling on the revised one.
+
+*The Hub and data.* "Data stay where they are" is the first commitment. MVP 0001 places public datasets in the Hub, and the federation chapter asks which studies the Hub may hold. The revised tenet 1 permits this by putting the provider in control, but no chapter says what the Hub holds.
+
+*Hosted services against the stated principles.* The project's statement of value asks that services run in Trusted Domains, avoiding "externally hosted models", hosted databases and cloud services for de-identification, so that isolated hospitals can take part, while allowing an MVP to depart from this (`contrib/value-prop.adoc`). MVP 0002, a proposed pathology prototype, uses a Google Cloud DICOM store, de-identifies with that service, calls a hosted model for embeddings, and uses a commercial product as its portal. It calls the site a Trusted Domain. The repository's own review of it raises the de-identification route and the portal. No document says how such a site meets the standard package.
+
+*Pathology has a prototype and almost no architecture.* Whole-slide images appear in MVP 0002, in the earlier tenets draft and in one sentence of the visualization narrative. The data chapter and the decisions concern DICOM studies.
+
+== The record behind a result
+
+The fifth commitment, "every result has a record", carries the trust in a federated result, since the researcher never sees the data. The provenance narrative makes a sound central choice: content named by hash, history kept apart from content so that it can travel and outlive the data, each run recorded with its inputs and outputs, and a join at the Hub. It names its own hard cases: runs that merge several inputs, records deleted with their runs, identifiers leaking into a record, and the conflict between a history that is hard to alter unnoticed and a right to erasure, for which it promises an answer and does not yet give one.
+
+The companion note examines the proposal in detail. Before anyone builds on it, three points about `datalad`, among others in that note, need settling. SHA-256 is `git-annex`'s own default, but `datalad create` sets MD5E, so SHA-256 must be requested. `datalad run` cannot wrap a job that ChRIS itself schedules, so the record has to be written for work done elsewhere, which DataLad today supports only through an internal interface. And a commit with several parents, proposed for runs that join inputs, is misread by `datalad rerun`, which drops the other inputs of a two-parent run commit and skips one with three or more; a plain merge followed by a one-parent run commit works. Beyond those, four findings bear on the architecture as a whole.
+
+. *The record has no described root.* Tenet 3 makes ingestion an application and the narrative says "The first record is ingestion". The ruled path for arriving studies is a chain of services for which no run record is described, and de-identification has no place in it.
+. *Applications are named by labels that can move.* They are identified by tag, not by content digest. Decision 0001, the execution chapter and the marketplace chapter each raise this, and none rules on it. A digest also needs defining: an OCI digest identifies an image in a registry, and a `git-annex` key names a local file by backend, size, hash and, for backends such as MD5E, the file extension, so the two differ for the same image and both should be recorded.
+. *Capture is chosen and exchange is not.* `datalad` run records are a capture layer. W3C PROV is cited for a definition, not chosen as the form in which a record leaves a site. BIDS-Prov, which could carry such a record inside a dataset, is still a proposal and not merged into BIDS. Formats are also open in the data chapter while the MVPs use particular ones. BIDS is rarely used in clinical settings, but could be the store or serialization of a particular shared dataset, more so if it accepts DICOM files.
+. *Federated training has no designed record.* Federation defers it to execution, execution gives it a sentence, and the provenance narrative "does not claim to supply it". A foundation model is due for public release in month 18 (decision 0002). Related to it, no chapter, tenet or decision gives a case a role of training, tuning or testing; only the engineering analysis of MVP 0002 records a split, within one run.
+
+Most of these come back to one gap: the architecture has not yet said what a study, an image, a model or a result is in HARBOR, how each is identified, and what record goes with it from arrival to a model that used it. Deployment could be designed first because an empty site can be rebuilt. Identifiers and de-identification can be redone later only at cost and only if originals are kept. Which image ran, which cases trained a model and which were held out cannot be credibly recovered if they were not recorded at the time.
+
+== What has no design or owner
+
+The overview names three subjects with no chapter: logging and audit, pricing and credits, and what a finished deployment hands to registration at the Hub. This review adds four.
+
+* *A data model.* The data chapter asks the questions and MVP 0001 proposes some records; nothing defines a study, a slide, a derived result, a cohort or a model across sites.
+* *Independent evaluation of a model, and the evidence a filing is likely to need.* Tenet 6 requires a test set for each capability. How a model trained on HARBOR is tested on data it has not seen is not addressed. FDA is not mentioned at the reviewed commit, although FDA's Office of Science and Engineering Laboratories publishes a set of toolkits for HARBOR whose first phase includes checks at data intake. The milestone schedule itself is not in this repository, so this may be a gap in the text only.
+* *Operations after stand-up.* The deployment chapter says it does not cover upgrading a running ChRIS or recovering a failed one. Version compatibility during a staged release is one question in the federation chapter.
+* *Governance of data use.* Withdrawal and retention are raised in several places and designed in none. Patient consent appears in no chapter.
+
+== What to do next, in order
+
+. *Name leads, and fill the plan, the risk assessment and the release schedule.* These are M11 deliverables due in February, and every open question is waiting for an owner. In parallel, settle MVP 0001's engineer and collection, since January is close.
+. *Design the thinnest path from Hub to Spoke that M12 needs:* registration, one request, one run, one record returned. Have it carry the small things that cannot be added late: applications identified by digest, and a minimum run record holding the image digest, hashes of the input and output manifests, parameters, start and end times, exit status, site, requester and request identifier.
+. *Write the search protocol M14 asks for,* including the two requirements already stated.
+. *Before the `complete` profile is built, and so before any hospital data:* one enforced control on what leaves a site, a ruling on the token an application receives, a place for de-identification and an ingestion record in the arrival path, and the choice of standards that carry data, results and provenance.
+. *Before the first training round that will be cited:* define the record of a federated training run, give every case a role, and keep a ledger of which model has seen which data. The companion note groups these decisions by deadline.
+. *Rule on the tenets,* or say that they stay proposals. This is cheap and blocks no milestone, but three of five commitments rest on it.
+. *Say how MVP 0002's site meets the standard package,* and what of it is HARBOR's.
+. *Name FDA as a possible reader.* Confirm FDA's role with its HARBOR team and propose, with them, where its toolkits might run.
+
+== Limits of this review
+
+It reads the repository at one commit and the public material the companion note cites. It did not read the code of `stratus`, porter or ChRIS beyond what the documents quote, did not speak with the team, and cannot see work in progress outside `main`; branches for a rewritten deployment narrative and an overview narrative exist upstream. Where it says something is absent, it means absent from the text at this commit. Its attention to provenance and standards reflects its author's field. Nothing here is legal or regulatory advice, or speaks for FDA.
